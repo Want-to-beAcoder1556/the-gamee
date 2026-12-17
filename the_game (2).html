@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Multiplayer Hangout</title>
+    <!-- We use Tailwind CSS to make the page look nice easily -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- This is the tool that lets the browser talk to your server -->
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #1a202c; color: white; }
+        canvas { 
+            background: url('https://placehold.co/800x600/2d3748/2d3748') no-repeat center center; 
+            border-radius: 12px; 
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.5);
+            display: block;
+            margin: 0 auto;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-3">
+
+    <div class="mb-2 text-center">
+        <h1 class="text-3xl font-bold text-blue-400 mb-1">Multiplayer Hangout</h1>
+        <p class="text-gray-400 text-sm" id="statusText">🔴 Disconnected. Waiting for server...</p>
+    </div>
+
+    <!-- 6-Color Picker -->
+    <div class="mb-3 flex items-center gap-3 bg-gray-800 px-4 py-2 rounded-full shadow">
+        <span class="text-xs font-semibold uppercase tracking-wide text-gray-300">Your Color:</span>
+        <div id="colorPicker" class="flex items-center gap-2.5"></div>
+    </div>
+
+    <!-- The Game Window -->
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+    <!-- Chat Controls -->
+    <div class="mt-4 w-full max-w-3xl flex gap-2">
+        <input type="text" id="chatInput" placeholder="Click here to type a message..." 
+               class="flex-1 bg-gray-700 text-white rounded-lg px-4 py-3 outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+        <button id="sendBtn" class="bg-blue-600 hover:bg-blue-500 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition-all">
+            Send
+        </button>
+    </div>
+
+    <div class="mt-2 text-gray-500 text-xs">
+        Controls: Click outside the chat box, then use W, A, S, D or Arrow Keys to move.
+    </div>
+
+    <script>
+        // =====================================================================
+        // CRITICAL STEP: 
+        // This is your live GitHub Codespaces link! (Notice the quotes!)
+        // =====================================================================
+        const SERVER_URL = "https://fuzzy-spoon-4j45xxrx49pxf7wvx-3000.app.github.dev"; 
+        
+        const socket = io(SERVER_URL);
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusText = document.getElementById('statusText');
+        const chatInput = document.getElementById('chatInput');
+        const sendBtn = document.getElementById('sendBtn');
+        const colorPicker = document.getElementById('colorPicker');
+
+        // The 6 colors players can pick from (matches server.js)
+        const COLORS = [
+            { name: 'Red', hex: '#ef4444' },
+            { name: 'Orange', hex: '#f97316' },
+            { name: 'Yellow', hex: '#eab308' },
+            { name: 'Green', hex: '#22c55e' },
+            { name: 'Blue', hex: '#3b82f6' },
+            { name: 'Purple', hex: '#a855f7' }
+        ];
+
+        let players = {};
+        let myId = null;
+        let hostId = null;
+
+        // --- COLOR PICKER UI ---
+
+        function buildColorPicker() {
+            COLORS.forEach((c) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.title = c.name;
+                btn.setAttribute('aria-label', `Choose ${c.name}`);
+                btn.dataset.color = c.hex;
+                btn.style.backgroundColor = c.hex;
+                btn.className = 'w-6 h-6 rounded-full border border-gray-900 transition-transform cursor-pointer hover:scale-110';
+
+                btn.addEventListener('click', () => {
+                    if (myId && players[myId]) {
+                        players[myId].color = c.hex; // Update immediately on your screen
+                        updateColorPickerUI();
+                        socket.emit('changeColor', c.hex); // Tell the server to update everyone else
+                    }
+                    btn.blur(); // Keep keyboard controls focused on the game
+                });
+
+                colorPicker.appendChild(btn);
+            });
+        }
+
+        function updateColorPickerUI() {
+            const myColor = (myId && players[myId]) ? players[myId].color.toLowerCase() : null;
+            colorPicker.querySelectorAll('button').forEach((btn) => {
+                const isSelected = myColor === btn.dataset.color.toLowerCase();
+                btn.classList.toggle('ring-2', isSelected);
+                btn.classList.toggle('ring-white', isSelected);
+                btn.classList.toggle('ring-offset-2', isSelected);
+                btn.classList.toggle('ring-offset-gray-800', isSelected);
+                btn.classList.toggle('scale-110', isSelected);
+            });
+        }
+
+        buildColorPicker();
+
+        // --- SERVER CONNECTION LOGIC ---
+        
+        socket.on('connect', () => {
+            myId = socket.id;
+            statusText.innerText = "🟢 Connected! You are in the game.";
+            statusText.classList.replace('text-gray-400', 'text-green-400');
+            updateColorPickerUI();
+        });
+
+        socket.on('disconnect', () => {
+            statusText.innerText = "🔴 Disconnected. Waiting for server...";
+            statusText.classList.replace('text-green-400', 'text-gray-400');
+        });
+
+        socket.on('currentPlayers', (serverPlayers) => {
+            if (!myId) myId = socket.id;
+            players = serverPlayers;
+            updateColorPickerUI();
+        });
+
+        socket.on('hostChanged', (newHostId) => {
+            hostId = newHostId;
+        });
+
+        socket.on('newPlayer', (data) => {
+            players[data.id] = data.player;
+        });
+
+        socket.on('playerMoved', (data) => {
+            if (players[data.id]) {
+                players[data.id].x = data.x;
+                players[data.id].y = data.y;
+            }
+        });
+
+        socket.on('playerColorChanged', (data) => {
+            if (players[data.id]) {
+                players[data.id].color = data.color;
+                if (data.id === myId) {
+                    updateColorPickerUI();
+                }
+            }
+        });
+
+        socket.on('playerChat', (data) => {
+            if (players[data.id]) {
+                players[data.id].message = data.message;
+                // Make the message disappear after 4 seconds
+                players[data.id].messageTimeout = Date.now() + 4000; 
+            }
+        });
+
+        socket.on('playerDisconnected', (id) => {
+            delete players[id];
+        });
+
+        // --- PLAYER CONTROLS & INPUT ---
+
+        const keys = { w: false, a: false, s: false, d: false, arrowup: false, arrowdown: false, arrowleft: false, arrowright: false };
+        
+        window.addEventListener('keydown', (e) => {
+            // Do not move the character if the user is typing in the chat box
+            if (document.activeElement === chatInput) return; 
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) {
+                if (key.startsWith('arrow')) e.preventDefault();
+                keys[key] = true;
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            const key = e.key.toLowerCase();
+            if (keys.hasOwnProperty(key)) keys[key] = false;
+        });
+
+        function sendMessage() {
+            const text = chatInput.value.trim();
+            if (text !== '') {
+                socket.emit('chatMessage', text);
+                chatInput.value = '';
+                chatInput.blur(); // Remove focus from text box so you can walk again
+            }
+        }
+
+        chatInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+        sendBtn.addEventListener('click', sendMessage);
+
+        // --- GAME LOOP (Runs 60 times a second) ---
+
+        function update() {
+            if (myId && players[myId]) {
+                let moved = false;
+                const speed = 4;
+                const p = players[myId];
+
+                if (keys.w || keys.arrowup) { p.y -= speed; moved = true; }
+                if (keys.s || keys.arrowdown) { p.y += speed; moved = true; }
+                if (keys.a || keys.arrowleft) { p.x -= speed; moved = true; }
+                if (keys.d || keys.arrowright) { p.x += speed; moved = true; }
+
+                // Keep player inside the canvas walls
+                p.x = Math.max(15, Math.min(canvas.width - 15, p.x));
+                p.y = Math.max(15, Math.min(canvas.height - 15, p.y));
+
+                // If we moved, tell the server so it can tell the other players
+                if (moved) {
+                    socket.emit('playerMovement', { x: p.x, y: p.y });
+                }
+            }
+        }
+
+        function drawHostBadge(p) {
+            ctx.font = 'bold 11px Inter, Arial, sans-serif';
+            const badgeText = 'HOST';
+            const textW = ctx.measureText(badgeText).width;
+            const crownW = 12;
+            const gap = 4;
+            const padX = 7;
+            const badgeW = crownW + gap + textW + padX * 2;
+            const badgeH = 18;
+
+            // Place above the square; flip below if near the top edge
+            let badgeY = p.y - 15 - 6 - badgeH;
+            if (badgeY < 4) {
+                badgeY = p.y + 15 + 6;
+            }
+            const badgeX = Math.max(4, Math.min(canvas.width - badgeW - 4, p.x - badgeW / 2));
+
+            // Gold pill background with dark border so it pops on yellow squares too
+            ctx.fillStyle = '#facc15';
+            ctx.beginPath();
+            ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
+            ctx.fill();
+            ctx.strokeStyle = '#713f12';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            // Draw a tiny crown icon inside the badge
+            const cx = badgeX + padX;
+            const cy = badgeY + 4;
+            ctx.fillStyle = '#713f12';
+            ctx.beginPath();
+            ctx.moveTo(cx, cy + 9);
+            ctx.lineTo(cx, cy + 2);
+            ctx.lineTo(cx + 3, cy + 5);
+            ctx.lineTo(cx + 6, cy + 1);
+            ctx.lineTo(cx + 9, cy + 5);
+            ctx.lineTo(cx + 12, cy + 2);
+            ctx.lineTo(cx + 12, cy + 9);
+            ctx.closePath();
+            ctx.fill();
+
+            // Draw the "HOST" text
+            ctx.fillStyle = '#422006';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badgeText, cx + crownW + gap, badgeY + badgeH / 2 + 0.5);
+
+            return badgeY;
+        }
+
+        function draw() {
+            // Clear the old frame
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Pass 1: Draw all player squares
+            for (let id in players) {
+                let p = players[id];
+                
+                ctx.fillStyle = p.color;
+                ctx.fillRect(p.x - 15, p.y - 15, 30, 30);
+                
+                // Highlight your own square with a white border
+                ctx.strokeStyle = id === myId ? '#ffffff' : '#000000';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(p.x - 15, p.y - 15, 30, 30);
+            }
+
+            // Pass 2: Draw HOST badges and chat bubbles on top so squares never cover text
+            for (let id in players) {
+                let p = players[id];
+                const isHost = id === hostId;
+                let badgeY = null;
+
+                if (isHost) {
+                    badgeY = drawHostBadge(p);
+                }
+
+                // Draw chat bubble if they recently sent a message
+                if (p.message && p.messageTimeout > Date.now()) {
+                    ctx.font = 'bold 14px Inter, Arial, sans-serif';
+                    const textWidth = ctx.measureText(p.message).width;
+                    const bubbleW = textWidth + 20;
+                    const bubbleH = 24;
+
+                    // Leave extra room above the HOST badge so they never overlap
+                    let bubbleY = isHost ? (p.y - 68) : (p.y - 46);
+                    if (bubbleY < 4) {
+                        bubbleY = (isHost && badgeY > p.y) ? (badgeY + 24) : (p.y + 22);
+                    }
+                    const bubbleX = Math.max(4, Math.min(canvas.width - bubbleW - 4, p.x - bubbleW / 2));
+
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+                    ctx.beginPath();
+                    ctx.roundRect(bubbleX, bubbleY, bubbleW, bubbleH, 8);
+                    ctx.fill();
+
+                    ctx.fillStyle = '#000000';
+                    ctx.textAlign = 'left';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(p.message, bubbleX + 10, bubbleY + bubbleH / 2 + 0.5);
+                }
+            }
+
+            // Loop the game logic
+            update();
+            requestAnimationFrame(draw);
+        }
+
+        // Start the game loop
+        draw();
+    </script>
+</body>
+</html>
